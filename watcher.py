@@ -43,6 +43,14 @@ def get_text(ctx, url):
     page.close()
     return norm(text)
 
+def is_blocked(text):
+    return (
+        "access denied" in text
+        or "edgesuite" in text
+        or "you don t have permission" in text
+        or len(text) < 300
+    )
+
 def listing_released(text):
     for a in find_all(text, TEAM_A):
         win = text[max(0, a.start() - WINDOW): a.end() + WINDOW]
@@ -90,11 +98,9 @@ def main():
     print("event pages:", EVENT_PAGES)
     found = False
     with sync_playwright() as p:
-        browser = p.chromium.launch()
-        ctx = browser.new_context(
-            user_agent="Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36",
-            locale="en-IN",
-        )
+        browser = p.chromium.launch(args=["--disable-blink-features=AutomationControlled"])
+        ctx = browser.new_context(**p.devices["Pixel 7"], locale="en-IN")
+        ctx.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
         for url in SOURCES + EVENT_PAGES:
             try:
                 text = get_text(ctx, url)
@@ -102,6 +108,11 @@ def main():
                 print("fetch failed:", url, e)
                 continue
             print(url, "-> text length:", len(text))
+            if is_blocked(text):
+                print("BLOCKED, missing or empty page, skipping:", url)
+                if DEBUG:
+                    print(text[:300])
+                continue
             if DEBUG:
                 print(text[:3000])
             hit = event_page_released(text) if url in EVENT_PAGES else listing_released(text)
