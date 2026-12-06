@@ -1,0 +1,101 @@
+import os, re, sys, requests
+from urllib.parse import urlparse
+from playwright.sync_api import sync_playwright
+
+TOPIC = os.environ["NTFY_TOPIC"]
+DEBUG = os.environ.get("DEBUG") == "1"
+WINDOW = int(os.environ.get("WINDOW") or 150)
+PRESALE_WINDOW = int(os.environ.get("PRESALE_WINDOW") or 100)
+
+def norm(s):
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", s.lower())).strip()
+
+def aliases(name, default=""):
+    raw = os.environ.get(name) or default
+    return [norm(x) for x in raw.split(",") if norm(x)]
+
+SOURCES = [u for u in re.split(r"[,\s]+", os.environ.get("SOURCES") or "") if u.startswith("http")]
+TEAM_A = aliases("TEAM_A", "india,ind,bharat")
+TEAM_B = aliases("TEAM_B", "sri lanka,srilanka,sl")
+MATCH_NO = aliases("MATCH_NO", "2nd odi,second odi,odi 2,2nd one day,odi no 2")
+BUY = aliases("BUY_WORDS", "starts from,onwards,book tickets,buy tickets,book now,buy now")
+BLOCK = aliases("BLOCK_WORDS", "screening,watch party,telecast,viewing,fan park")
+PRESALE = aliases("PRESALE_WORDS", "notify me,sale starts soon,coming soon")
+
+def find_all(text, words):
+    if not words:
+        return []
+    pat = r"\b(?:" + "|".join(re.escape(w) for w in words) + r")\b"
+    return list(re.finditer(pat, text))
+
+def get_text(ctx, url):
+    page = ctx.new_page()
+    page.goto(url, wait_until="networkidle", timeout=45000)
+    for _ in range(4):
+        page.mouse.wheel(0, 2500)
+        page.wait_for_timeout(800)
+    text = page.inner_text("body")
+    page.close()
+    return norm(text)
+
+def tickets_released(text):
+    for a in find_all(text, TEAM_A):
+        win = text[max(0, a.start() - WINDOW): a.end() + WINDOW]
+        if not find_all(win, TEAM_B):
+            continue
+        if MATCH_NO and not find_all(win, MATCH_NO):
+            continue
+        if not find_all(win, BUY):
+            continue
+        near = text[max(0, a.start() - 60): a.end() + 40]
+        if find_all(near, BLOCK):
+            continue
+        ahead = text[a.end(): a.end() + PRESALE_WINDOW]
+        if find_all(ahead, PRESALE):
+            continue
+        return win
+    return None
+
+def notify(url, snippet):
+    site = urlparse(url).netloc
+    requests.post(
+        f"https://ntfy.sh/{TOPIC}",
+        data=f"{site}: booking looks open. Matched: ...{snippet[:200]}...".encode("utf-8"),
+        headers={
+            "Title": f"IND vs SL tickets LIVE on {site}",
+            "Priority": "urgent",
+            "Tags": "cricket,tickets",
+            "Click": url,
+        },
+        timeout=15,
+    )
+
+def main():
+    print("sources:", SOURCES)
+    found = False
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(
+            user_agent="Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36",
+            locale="en-IN",
+        )
+        for url in SOURCES:
+            try:
+                text = get_text(ctx, url)
+            except Exception as e:
+                print("fetch failed:", url, e)
+                continue
+            print(url, "-> text length:", len(text))
+            if DEBUG:
+                print(text[:3000])
+            hit = tickets_released(text)
+            if hit:
+                notify(url, hit)
+                print("RELEASED on", url, ":", hit)
+                found = True
+        browser.close()
+    if found:
+        open("released.flag", "w").write("1")
+
+if __name__ == "__main__":
+    main()
