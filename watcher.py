@@ -14,11 +14,16 @@ def aliases(name, default=""):
     raw = os.environ.get(name) or default
     return [norm(x) for x in raw.split(",") if norm(x)]
 
-SOURCES = [u for u in re.split(r"[,\s]+", os.environ.get("SOURCES") or "") if u.startswith("http")]
+def urls(name):
+    return [u for u in re.split(r"[,\s]+", os.environ.get(name) or "") if u.startswith("http")]
+
+SOURCES = urls("SOURCES")
+EVENT_PAGES = urls("EVENT_PAGES")
 TEAM_A = aliases("TEAM_A", "india,ind,bharat")
 TEAM_B = aliases("TEAM_B", "sri lanka,srilanka,sl")
 MATCH_NO = aliases("MATCH_NO", "2nd odi,second odi,odi 2,2nd one day,odi no 2")
 BUY = aliases("BUY_WORDS", "starts from,onwards,book tickets,buy tickets,book now,buy now")
+EVENT_BUY = aliases("EVENT_BUY_WORDS", "book tickets,buy tickets,starts from")
 BLOCK = aliases("BLOCK_WORDS", "screening,watch party,telecast,viewing,fan park")
 PRESALE = aliases("PRESALE_WORDS", "notify me,sale starts soon,coming soon")
 
@@ -38,7 +43,7 @@ def get_text(ctx, url):
     page.close()
     return norm(text)
 
-def tickets_released(text):
+def listing_released(text):
     for a in find_all(text, TEAM_A):
         win = text[max(0, a.start() - WINDOW): a.end() + WINDOW]
         if not find_all(win, TEAM_B):
@@ -56,6 +61,16 @@ def tickets_released(text):
         return win
     return None
 
+def event_page_released(text):
+    if not find_all(text, TEAM_A) or not find_all(text, TEAM_B):
+        return None
+    if MATCH_NO and not find_all(text, MATCH_NO):
+        return None
+    m = find_all(text, EVENT_BUY)
+    if not m:
+        return None
+    return text[max(0, m[0].start() - 150): m[0].end() + 100]
+
 def notify(url, snippet):
     site = urlparse(url).netloc
     requests.post(
@@ -71,7 +86,8 @@ def notify(url, snippet):
     )
 
 def main():
-    print("sources:", SOURCES)
+    print("listings:", SOURCES)
+    print("event pages:", EVENT_PAGES)
     found = False
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -79,7 +95,7 @@ def main():
             user_agent="Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36",
             locale="en-IN",
         )
-        for url in SOURCES:
+        for url in SOURCES + EVENT_PAGES:
             try:
                 text = get_text(ctx, url)
             except Exception as e:
@@ -88,7 +104,7 @@ def main():
             print(url, "-> text length:", len(text))
             if DEBUG:
                 print(text[:3000])
-            hit = tickets_released(text)
+            hit = event_page_released(text) if url in EVENT_PAGES else listing_released(text)
             if hit:
                 notify(url, hit)
                 print("RELEASED on", url, ":", hit)
