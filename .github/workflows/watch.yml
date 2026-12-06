@@ -23,6 +23,7 @@ jobs:
       - name: Run watcher
         env:
           SOURCES: ${{ vars.SOURCES }}
+          EVENT_PAGES: ${{ vars.EVENT_PAGES }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           TEAM_A: ${{ vars.TEAM_A }}
           TEAM_B: ${{ vars.TEAM_B }}
